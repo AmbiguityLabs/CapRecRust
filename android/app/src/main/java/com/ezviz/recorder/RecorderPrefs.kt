@@ -46,6 +46,41 @@ data class AppSettings(
         obj.put("fragment_max_ms", 2000L)
         return obj.toString()
     }
+
+    fun toJson(): String {
+        val obj = JSONObject()
+        obj.put("enabled", enabled)
+        obj.put("start_hour", startHour.coerceIn(0, 23))
+        obj.put("start_minute", startMinute.coerceIn(0, 59))
+        obj.put("end_hour", endHour.coerceIn(0, 23))
+        obj.put("end_minute", endMinute.coerceIn(0, 59))
+        obj.put("rtsp_url", rtspUrl.trim())
+        obj.put("username", username.trim())
+        obj.put("password", password)
+        obj.put("segment_minutes", segmentMinutes.coerceIn(1, 120))
+        obj.put("max_storage_gb", maxStorageGb.coerceAtLeast(0))
+        obj.put("record_audio", recordAudio)
+        return obj.toString()
+    }
+
+    companion object {
+        fun fromJson(raw: String): AppSettings {
+            val obj = JSONObject(raw)
+            return AppSettings(
+                enabled = obj.optBoolean("enabled", false),
+                startHour = obj.optInt("start_hour", 22).coerceIn(0, 23),
+                startMinute = obj.optInt("start_minute", 0).coerceIn(0, 59),
+                endHour = obj.optInt("end_hour", 6).coerceIn(0, 23),
+                endMinute = obj.optInt("end_minute", 0).coerceIn(0, 59),
+                rtspUrl = obj.optString("rtsp_url", ""),
+                username = obj.optString("username", "admin"),
+                password = obj.optString("password", ""),
+                segmentMinutes = obj.optInt("segment_minutes", 10).coerceIn(1, 120),
+                maxStorageGb = obj.optInt("max_storage_gb", 10).coerceAtLeast(0),
+                recordAudio = obj.optBoolean("record_audio", false),
+            )
+        }
+    }
 }
 
 /**

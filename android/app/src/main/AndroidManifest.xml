@@ -30,9 +30,11 @@
         </activity>
 
         <!-- Android 15+: use specialUse so 8-hour overnight schedules are not killed by dataSync's 6h cap. -->
+        <!-- Isolated in :engine process so Compose/UI memory is never loaded while recording in background. -->
         <service
             android:name=".RecorderService"
             android:exported="false"
+            android:process=":engine"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -42,7 +44,8 @@
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="true"
+            android:process=":engine">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />
@@ -54,6 +57,17 @@
         <receiver
             android:name=".ScheduleReceiver"
             android:enabled="true"
-            android:exported="false" />
+            android:exported="false"
+            android:process=":engine" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

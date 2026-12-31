@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -24,59 +25,67 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DateRange
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -87,45 +96,66 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         setContent {
             RecorderTheme {
-                RecorderScreen()
+                CamRecRustApp()
             }
         }
     }
 }
 
+private enum class MainTab(val label: String, val iconRes: Int) {
+    STATUS("Status", R.drawable.ic_status),
+    FILES("Files", R.drawable.ic_folder),
+    SETTINGS("Settings", R.drawable.ic_settings),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RecorderScreen() {
+private fun CamRecRustApp() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    val initial = remember { RecorderPrefs.load(context) }
-    var enabled by remember { mutableStateOf(initial.enabled) }
-    var startHour by remember { mutableStateOf(initial.startHour) }
-    var startMinute by remember { mutableStateOf(initial.startMinute) }
-    var endHour by remember { mutableStateOf(initial.endHour) }
-    var endMinute by remember { mutableStateOf(initial.endMinute) }
-    var rtspUrl by remember { mutableStateOf(initial.rtspUrl) }
-    var username by remember { mutableStateOf(initial.username) }
-    var password by remember { mutableStateOf(initial.password) }
+    var selectedTab by remember { mutableStateOf(MainTab.STATUS) }
+    var selectedFileDate by remember { mutableStateOf<String?>(null) }
+    var filesRefreshSignal by remember { mutableIntStateOf(0) }
+
+    var ipcConnected by remember { mutableStateOf(false) }
+    var settingsHydrated by remember { mutableStateOf(false) }
+    var savedSettings by remember { mutableStateOf<AppSettings?>(null) }
+
+    var enabled by remember { mutableStateOf(false) }
+    var startHour by remember { mutableIntStateOf(22) }
+    var startMinute by remember { mutableIntStateOf(0) }
+    var endHour by remember { mutableIntStateOf(6) }
+    var endMinute by remember { mutableIntStateOf(0) }
+    var rtspUrl by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("admin") }
+    var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var segmentMinutesText by remember { mutableStateOf(initial.segmentMinutes.toString()) }
-    var maxStorageGbText by remember { mutableStateOf(initial.maxStorageGb.toString()) }
-    var recordAudio by remember { mutableStateOf(initial.recordAudio) }
+    var segmentMinutesText by remember { mutableStateOf("10") }
+    var maxStorageGbText by remember { mutableStateOf("10") }
+    var recordAudio by remember { mutableStateOf(false) }
+    var recordingsPath by remember { mutableStateOf("") }
+    var utcOffsetMinutes by remember { mutableIntStateOf(360) }
 
-    var feedbackMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var showStartPicker by remember { mutableStateOf(false) }
     var showEndPicker by remember { mutableStateOf(false) }
 
@@ -140,11 +170,79 @@ private fun RecorderScreen() {
         notifGranted = granted
     }
 
-    // Poll native status ONLY while the screen is visible (0% UI overhead in background).
-    LaunchedEffect(lifecycleOwner) {
+    fun showMessage(message: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    fun applySnapshotToUi(snapshot: EngineSnapshot, overwriteForm: Boolean) {
+        status = snapshot.status
+        recordingsPath = snapshot.recordingsDir
+        utcOffsetMinutes = snapshot.utcOffsetMinutes
+        if (overwriteForm) {
+            val s = snapshot.settings
+            savedSettings = s
+            enabled = s.enabled
+            startHour = s.startHour
+            startMinute = s.startMinute
+            endHour = s.endHour
+            endMinute = s.endMinute
+            rtspUrl = s.rtspUrl
+            username = s.username
+            password = s.password
+            segmentMinutesText = s.segmentMinutes.toString()
+            maxStorageGbText = s.maxStorageGb.toString()
+            recordAudio = s.recordAudio
+            settingsHydrated = true
+        }
+    }
+
+    // Strict Messenger IPC to isolated `:engine` process — UI never loads libezviz_recorder.so.
+    val ipcClient = remember(context) {
+        EngineIpcClient(
+            context = context,
+            onConnectionChanged = { connected ->
+                ipcConnected = connected
+            },
+            onSnapshot = { snapshot ->
+                applySnapshotToUi(snapshot, overwriteForm = !settingsHydrated)
+            },
+            onStatus = { nextStatus ->
+                status = nextStatus
+            },
+            onSaveResult = { ok, message, snapshot ->
+                if (snapshot != null) {
+                    applySnapshotToUi(snapshot, overwriteForm = ok)
+                }
+                showMessage(message)
+            },
+        )
+    }
+
+    DisposableEffect(lifecycleOwner, ipcClient) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> ipcClient.bind()
+                Lifecycle.Event.ON_STOP -> ipcClient.unbind()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            ipcClient.bind()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ipcClient.unbind()
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner, ipcClient) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                status = RecorderBridge.safeStatus()
+                ipcClient.requestStatus()
                 batteryUnrestricted = isBatteryUnrestricted(context)
                 exactAlarmGranted = ScheduleManager.canUseExactAlarms(context)
                 notifGranted = hasNotificationPermission(context)
@@ -171,546 +269,341 @@ private fun RecorderScreen() {
         )
     }
 
+    val hasUnsavedChanges = remember(
+        savedSettings, enabled, startHour, startMinute, endHour, endMinute,
+        rtspUrl, username, password, segmentMinutesText, maxStorageGbText, recordAudio,
+    ) {
+        val base = savedSettings ?: return@remember false
+        buildSettings(enabled) != base
+    }
+
     fun validateAndSave(targetEnabled: Boolean): Boolean {
+        if (!settingsHydrated || !ipcConnected) {
+            showMessage("Connecting to :engine…")
+            return false
+        }
         val trimmed = rtspUrl.trim()
         if (trimmed.isNotEmpty() && !trimmed.startsWith("rtsp://", ignoreCase = true)) {
-            feedbackMessage = "URL must start with rtsp://" to true
+            showMessage("URL must start with rtsp://")
             return false
         }
         if (targetEnabled && trimmed.isEmpty()) {
-            feedbackMessage = "Enter the camera RTSP URL before enabling." to true
+            showMessage("Enter the camera RTSP URL in Settings first.")
+            selectedTab = MainTab.SETTINGS
             return false
         }
-        val settings = buildSettings(targetEnabled)
-        RecorderPrefs.save(context, settings)
-        ScheduleManager.applySchedule(context, startImmediatelyIfInside = true)
-        enabled = targetEnabled
-        feedbackMessage = if (targetEnabled) {
-            "Saved & schedule armed" to false
-        } else {
-            "Saved (system disabled)" to false
+        val sent = ipcClient.saveSettings(buildSettings(targetEnabled))
+        if (!sent) {
+            showMessage("Failed to reach :engine process.")
+            return false
         }
+        enabled = targetEnabled
         return true
     }
 
-    val startLocal = java.time.LocalTime.of(startHour, startMinute)
-    val endLocal = java.time.LocalTime.of(endHour, endMinute)
-    val overnight = ScheduleCalculator.isOvernight(startLocal, endLocal)
-    val durationMin = ScheduleCalculator.windowDurationMinutes(startLocal, endLocal)
-    val offsetLabel = remember { formatUtcOffset(RecorderPrefs.currentUtcOffsetMinutes()) }
-    val recordingsPath = remember { RecorderPrefs.recordingsDir(context).absolutePath }
+    val offsetLabel = formatUtcOffset(utcOffsetMinutes)
 
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-        containerColor = RecorderColors.Background,
-        bottomBar = {
-            Surface(
-                color = RecorderColors.Surface,
-                tonalElevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding(),
-            ) {
-                Column {
-                    HorizontalDivider(color = RecorderColors.Border, thickness = 1.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            val fb = feedbackMessage
-                            if (fb != null) {
-                                Text(
-                                    text = fb.first,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (fb.second) RecorderColors.Danger else RecorderColors.Recording,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+            .imePadding(),
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = MaterialTheme.shapes.medium,
+                )
+            }
+        },
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                ),
+                navigationIcon = {
+                    if (selectedTab == MainTab.FILES && selectedFileDate != null) {
+                        IconButton(onClick = { selectedFileDate = null }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_back),
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = RecorderColors.Background,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .padding(start = 12.dp)
+                                .size(38.dp),
+                        ) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    ImageView(ctx).apply {
+                                        setImageResource(R.drawable.ic_launcher_fg)
+                                        scaleType = ImageView.ScaleType.FIT_CENTER
+                                        contentDescription = "CamRecRust logo"
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(2.dp),
+                            )
+                        }
+                    }
+                },
+                title = {
+                    Column(modifier = Modifier.padding(start = if (selectedTab == MainTab.FILES && selectedFileDate != null) 0.dp else 8.dp)) {
+                        Text(
+                            text = when {
+                                selectedTab == MainTab.FILES && selectedFileDate != null -> selectedFileDate ?: "Files"
+                                selectedTab == MainTab.FILES -> "Recordings"
+                                selectedTab == MainTab.SETTINGS -> "Settings"
+                                else -> "CamRecRust"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = when (selectedTab) {
+                                MainTab.STATUS -> if (ipcConnected) ":engine connected • $offsetLabel" else "Connecting to :engine…"
+                                MainTab.FILES -> "Local fMP4 backup • $offsetLabel"
+                                MainTab.SETTINGS -> if (hasUnsavedChanges) "Unsaved changes" else "Synced with :engine"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (selectedTab == MainTab.SETTINGS && hasUnsavedChanges) {
+                                MaterialTheme.colorScheme.primary
                             } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = {
+                    if (selectedTab == MainTab.FILES) {
+                        IconButton(onClick = { filesRefreshSignal++ }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_refresh),
+                                contentDescription = "Refresh recordings",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else {
+                        Box(modifier = Modifier.padding(end = 12.dp)) {
+                            StateBadge(state = status.state)
+                        }
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (selectedTab == MainTab.SETTINGS) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (enabled) "Schedule active • $offsetLabel" else "System paused",
+                                    text = when {
+                                        !ipcConnected -> "Connecting to :engine…"
+                                        hasUnsavedChanges -> "Tap Save to apply changes"
+                                        enabled -> "Schedule active • $offsetLabel"
+                                        else -> "Schedule disabled"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = RecorderColors.TextSecondary,
+                                    color = if (hasUnsavedChanges) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
+                            if (hasUnsavedChanges && savedSettings != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val s = savedSettings ?: return@OutlinedButton
+                                        enabled = s.enabled
+                                        startHour = s.startHour
+                                        startMinute = s.startMinute
+                                        endHour = s.endHour
+                                        endMinute = s.endMinute
+                                        rtspUrl = s.rtspUrl
+                                        username = s.username
+                                        password = s.password
+                                        segmentMinutesText = s.segmentMinutes.toString()
+                                        maxStorageGbText = s.maxStorageGb.toString()
+                                        recordAudio = s.recordAudio
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                ) {
+                                    Text("Reset")
+                                }
+                            }
+                            Button(
+                                onClick = { validateAndSave(enabled) },
+                                enabled = settingsHydrated && ipcConnected,
+                                shape = MaterialTheme.shapes.small,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save")
+                            }
                         }
-                        Button(
-                            onClick = { validateAndSave(enabled) },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = RecorderColors.Accent,
-                                contentColor = RecorderColors.OnAccent,
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 0.dp,
+                ) {
+                    MainTab.entries.forEach { tab ->
+                        val selected = selectedTab == tab
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { selectedTab = tab },
+                            icon = {
+                                Icon(
+                                    painter = painterResource(tab.iconRes),
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = RecorderColors.TextMuted,
+                                unselectedTextColor = RecorderColors.TextMuted,
                             ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save", fontWeight = FontWeight.SemiBold)
-                        }
+                        )
                     }
                 }
             }
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = RecorderColors.Background,
-                        border = BorderStroke(1.dp, RecorderColors.Border),
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                ImageView(ctx).apply {
-                                    setImageResource(R.drawable.ic_launcher_fg)
-                                    scaleType = ImageView.ScaleType.FIT_CENTER
-                                    contentDescription = "CamRecRust logo"
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(2.dp),
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "CamRecRust",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = RecorderColors.TextPrimary,
-                        )
-                        Text(
-                            text = "RTSP → fMP4 • Local phone backup",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RecorderColors.TextSecondary,
-                        )
-                    }
-                }
-                StateBadge(state = status.state)
-            }
-
-            // Master ON/OFF & Live Status Card
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (enabled) "Schedule Enabled" else "Schedule Disabled",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = RecorderColors.TextPrimary,
-                        )
-                        Text(
-                            text = if (enabled) {
-                                "Runs automatically ${formatTime(startHour, startMinute)} – ${formatTime(endHour, endMinute)}"
-                            } else {
-                                "Engine stays completely off (0% CPU, 0% RAM)"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RecorderColors.TextSecondary,
-                        )
-                    }
-                    Switch(
-                        checked = enabled,
-                        onCheckedChange = { checked ->
-                            if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
-                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                            validateAndSave(checked)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = RecorderColors.OnAccent,
-                            checkedTrackColor = RecorderColors.Accent,
-                            uncheckedThumbColor = RecorderColors.TextSecondary,
-                            uncheckedTrackColor = RecorderColors.SurfaceVariant,
-                            uncheckedBorderColor = RecorderColors.Border,
-                        ),
-                    )
-                }
-
-                HorizontalDivider(color = RecorderColors.Border, modifier = Modifier.padding(vertical = 12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    StatCell(label = "CODEC", value = status.codec.ifBlank { "—" }, modifier = Modifier.weight(1f))
-                    StatCell(label = "WRITTEN", value = formatBytes(status.bytesWritten), modifier = Modifier.weight(1f))
-                    StatCell(label = "CLIPS", value = status.segmentsCompleted.toString(), modifier = Modifier.weight(0.75f))
-                    StatCell(label = "UPTIME", value = formatUptime(status.uptimeSecs), modifier = Modifier.weight(1f))
-                }
-
-                if (status.activeFile.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Active: ${File(status.activeFile).name}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = RecorderColors.Accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                if (status.lastError.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        color = Color(0xFF2B1418),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, Color(0xFF5C232A)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = RecorderColors.Danger,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = status.lastError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFFCA5A5),
-                            )
+        when (selectedTab) {
+            MainTab.STATUS -> {
+                StatusTabContent(
+                    enabled = enabled,
+                    startHour = startHour,
+                    startMinute = startMinute,
+                    endHour = endHour,
+                    endMinute = endMinute,
+                    status = status,
+                    ipcConnected = ipcConnected,
+                    settingsHydrated = settingsHydrated,
+                    batteryUnrestricted = batteryUnrestricted,
+                    exactAlarmGranted = exactAlarmGranted,
+                    notifGranted = notifGranted,
+                    onToggleSchedule = { checked ->
+                        if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    val running = status.isActive
-                    FilledTonalButton(
-                        onClick = {
-                            if (running) {
-                                RecorderService.stopService(context)
-                                feedbackMessage = "Stopping engine…" to false
+                        validateAndSave(checked)
+                    },
+                    onManualToggle = {
+                        if (status.isActive) {
+                            ipcClient.stopNow()
+                            showMessage("Stopping :engine…")
+                        } else {
+                            val trimmed = rtspUrl.trim()
+                            if (trimmed.isEmpty() || !trimmed.startsWith("rtsp://", ignoreCase = true)) {
+                                showMessage("Configure a valid rtsp:// URL in Settings first.")
+                                selectedTab = MainTab.SETTINGS
                             } else {
-                                if (rtspUrl.trim().isEmpty() || !rtspUrl.trim().startsWith("rtsp://", ignoreCase = true)) {
-                                    feedbackMessage = "Save a valid rtsp:// URL first." to true
-                                } else {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
-                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                    RecorderPrefs.save(context, buildSettings(enabled))
-                                    RecorderService.startService(context)
-                                    feedbackMessage = "Manual recording started" to false
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+                                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
+                                RecorderService.startService(context, buildSettings(enabled).toJson())
+                                showMessage("Manual recording started in :engine")
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (running) Color(0xFF3B151A) else RecorderColors.SurfaceVariant,
-                            contentColor = if (running) Color(0xFFFCA5A5) else RecorderColors.TextPrimary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = if (running) Icons.Rounded.Close else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (running) "Stop Now" else "Record Now", fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-
-            // Custom Schedule Card
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DateRange,
-                            contentDescription = null,
-                            tint = RecorderColors.Accent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Custom Schedule",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = RecorderColors.TextPrimary,
-                        )
-                    }
-                    Text(
-                        text = offsetLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = RecorderColors.TextMuted,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TimeSlotButton(
-                        label = "START",
-                        time = formatTime(startHour, startMinute),
-                        onClick = { showStartPicker = true },
-                        modifier = Modifier.weight(1f),
-                    )
-                    TimeSlotButton(
-                        label = "END",
-                        time = formatTime(endHour, endMinute),
-                        onClick = { showEndPicker = true },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                val hours = durationMin / 60
-                val mins = durationMin % 60
-                val modeLabel = when {
-                    startLocal == endLocal -> "24h continuous window"
-                    overnight -> "Overnight wrap • ${hours}h ${mins}m per night"
-                    else -> "Same-day window • ${hours}h ${mins}m per day"
-                }
-                Text(
-                    text = modeLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RecorderColors.TextSecondary,
+                        }
+                    },
+                    onEditSchedule = { selectedTab = MainTab.SETTINGS },
+                    onOpenBattery = { openBatterySettings(context) },
+                    onOpenExactAlarm = { openExactAlarmSettings(context) },
+                    onRequestNotif = {
+                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    modifier = Modifier.padding(innerPadding),
                 )
             }
 
-            // Camera & Storage Config Card
-            SectionCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = null,
-                        tint = RecorderColors.Accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Camera & Storage",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = RecorderColors.TextPrimary,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                RecorderTextField(
-                    value = rtspUrl,
-                    onValueChange = { rtspUrl = it },
-                    label = "RTSP URL",
-                    placeholder = "rtsp://192.168.1.50:554/h264/ch1/main/av_stream",
-                    keyboardType = KeyboardType.Uri,
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    RecorderTextField(
-                        value = username,
-                        onValueChange = { username = it },
-                        label = "Username",
-                        placeholder = "admin",
-                        modifier = Modifier.weight(0.9f),
-                    )
-                    RecorderTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = "Verification Code",
-                        placeholder = "6-letter code",
-                        isPassword = !showPassword,
-                        trailingAction = {
-                            TextButton(onClick = { showPassword = !showPassword }) {
-                                Text(
-                                    text = if (showPassword) "Hide" else "Show",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = RecorderColors.Accent,
-                                )
-                            }
-                        },
-                        modifier = Modifier.weight(1.2f),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    RecorderTextField(
-                        value = segmentMinutesText,
-                        onValueChange = { v -> segmentMinutesText = v.filter { it.isDigit() } },
-                        label = "Clip (min)",
-                        placeholder = "10",
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.weight(1f),
-                    )
-                    RecorderTextField(
-                        value = maxStorageGbText,
-                        onValueChange = { v -> maxStorageGbText = v.filter { it.isDigit() } },
-                        label = "Max GB (0 = off)",
-                        placeholder = "10",
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Record Audio (AAC only)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RecorderColors.TextPrimary,
-                        )
-                        Text(
-                            text = "Leave off for lowest size & video-only stability",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RecorderColors.TextMuted,
-                        )
-                    }
-                    Switch(
-                        checked = recordAudio,
-                        onCheckedChange = { recordAudio = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = RecorderColors.OnAccent,
-                            checkedTrackColor = RecorderColors.Accent,
-                            uncheckedThumbColor = RecorderColors.TextSecondary,
-                            uncheckedTrackColor = RecorderColors.SurfaceVariant,
-                            uncheckedBorderColor = RecorderColors.Border,
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    color = RecorderColors.SurfaceVariant,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = null,
-                            tint = RecorderColors.TextMuted,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .padding(top = 1.dp),
-                        )
-                        Text(
-                            text = "fMP4 backup folder:\n$recordingsPath",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RecorderColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-
-            // Android Reliability Setup Card
-            SectionCard {
-                Text(
-                    text = "Background Reliability",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = RecorderColors.TextPrimary,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                ReliabilityRow(
-                    title = "Battery Optimization",
-                    subtitle = if (batteryUnrestricted) "Unrestricted (ready)" else "Tap to set Unrestricted",
-                    ok = batteryUnrestricted,
-                    onClick = { openBatterySettings(context) },
-                )
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ReliabilityRow(
-                        title = "Exact Schedule Alarms",
-                        subtitle = if (exactAlarmGranted) "Allowed" else "Tap to allow exact alarms",
-                        ok = exactAlarmGranted,
-                        onClick = { openExactAlarmSettings(context) },
-                    )
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ReliabilityRow(
-                        title = "Notifications",
-                        subtitle = if (notifGranted) "Allowed (keeps foreground visible)" else "Tap to allow",
-                        ok = notifGranted,
-                        onClick = {
-                            if (!notifGranted) {
-                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        },
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "On Xiaomi / Oppo / Realme / Vivo, also enable Autostart and lock this app in Recents once.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RecorderColors.TextMuted,
+            MainTab.FILES -> {
+                FileManagerScreen(
+                    recordingsDirPath = recordingsPath,
+                    maxStorageGb = maxStorageGbText.toIntOrNull()?.coerceAtLeast(0) ?: 10,
+                    activeFilePath = status.activeFile,
+                    refreshSignal = filesRefreshSignal,
+                    selectedDate = selectedFileDate,
+                    onSelectDate = { selectedFileDate = it },
+                    onFeedback = { message, _ -> showMessage(message) },
+                    modifier = Modifier.padding(innerPadding),
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            MainTab.SETTINGS -> {
+                SettingsTabContent(
+                    startHour = startHour,
+                    startMinute = startMinute,
+                    endHour = endHour,
+                    endMinute = endMinute,
+                    rtspUrl = rtspUrl,
+                    username = username,
+                    password = password,
+                    showPassword = showPassword,
+                    segmentMinutesText = segmentMinutesText,
+                    maxStorageGbText = maxStorageGbText,
+                    recordAudio = recordAudio,
+                    offsetLabel = offsetLabel,
+                    recordingsPath = recordingsPath,
+                    onPickStart = { showStartPicker = true },
+                    onPickEnd = { showEndPicker = true },
+                    onRtspUrlChange = { rtspUrl = it },
+                    onUsernameChange = { username = it },
+                    onPasswordChange = { password = it },
+                    onTogglePassword = { showPassword = !showPassword },
+                    onSegmentMinChange = { v -> segmentMinutesText = v.filter { it.isDigit() } },
+                    onMaxGbChange = { v -> maxStorageGbText = v.filter { it.isDigit() } },
+                    onRecordAudioChange = { recordAudio = it },
+                    modifier = Modifier.padding(innerPadding),
+                )
+            }
         }
     }
 
@@ -744,31 +637,684 @@ private fun RecorderScreen() {
 }
 
 @Composable
-private fun SectionCard(content: @Composable () -> Unit) {
-    Surface(
-        color = RecorderColors.Surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, RecorderColors.Border),
+private fun StatusTabContent(
+    enabled: Boolean,
+    startHour: Int,
+    startMinute: Int,
+    endHour: Int,
+    endMinute: Int,
+    status: EngineStatus,
+    ipcConnected: Boolean,
+    settingsHydrated: Boolean,
+    batteryUnrestricted: Boolean,
+    exactAlarmGranted: Boolean,
+    notifGranted: Boolean,
+    onToggleSchedule: (Boolean) -> Unit,
+    onManualToggle: () -> Unit,
+    onEditSchedule: () -> Unit,
+    onOpenBattery: () -> Unit,
+    onOpenExactAlarm: () -> Unit,
+    onRequestNotif: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val startLocal = java.time.LocalTime.of(startHour, startMinute)
+    val endLocal = java.time.LocalTime.of(endHour, endMinute)
+    val overnight = ScheduleCalculator.isOvernight(startLocal, endLocal)
+    val durationMin = ScheduleCalculator.windowDurationMinutes(startLocal, endLocal)
+    val hours = durationMin / 60
+    val mins = durationMin % 60
+    val windowLabel = when {
+        startLocal == endLocal -> "24h continuous"
+        overnight -> "Overnight • ${hours}h ${mins}m"
+        else -> "Same-day • ${hours}h ${mins}m"
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Hero Engine Status Card
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(
+                1.dp,
+                if (status.state == "RECORDING") MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (enabled) "Auto Schedule ON" else "Auto Schedule OFF",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (enabled) {
+                                "${formatTime(startHour, startMinute)} – ${formatTime(endHour, endMinute)} • $windowLabel"
+                            } else {
+                                ":engine exits when idle (0% CPU, 0% RAM)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = enabled,
+                        enabled = settingsHydrated && ipcConnected,
+                        onCheckedChange = onToggleSchedule,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                        ),
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(vertical = 14.dp),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StatTile(label = "CODEC", value = status.codec.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                    StatTile(label = "WRITTEN", value = formatBytes(status.bytesWritten), modifier = Modifier.weight(1f))
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StatTile(label = "CLIPS", value = status.segmentsCompleted.toString(), modifier = Modifier.weight(1f))
+                    StatTile(label = "UPTIME", value = formatUptime(status.uptimeSecs), modifier = Modifier.weight(1f))
+                }
+
+                if (status.activeFile.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Writing: ${File(status.activeFile).name}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+
+                if (status.lastError.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_warning),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = status.lastError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val running = status.isActive
+                if (running) {
+                    FilledTonalButton(
+                        enabled = settingsHydrated && ipcConnected,
+                        onClick = onManualToggle,
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Stop Recording Now")
+                    }
+                } else {
+                    Button(
+                        enabled = settingsHydrated && ipcConnected,
+                        onClick = onManualToggle,
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_play),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Record Now")
+                    }
+                }
+            }
+        }
+
+        // Quick Schedule Summary Card
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onEditSchedule),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.size(42.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_calendar),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${formatTime(startHour, startMinute)}  →  ${formatTime(endHour, endMinute)}",
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "$windowLabel • Tap to configure",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    tint = RecorderColors.TextMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+
+        // Background Health Checklist (M3 ListItem)
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) {
+                Text(
+                    text = "Background Reliability",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+
+                HealthListItem(
+                    title = "Battery Optimization",
+                    subtitle = if (batteryUnrestricted) "Unrestricted (ready)" else "Tap to set Unrestricted",
+                    ok = batteryUnrestricted,
+                    onClick = onOpenBattery,
+                )
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    HealthListItem(
+                        title = "Exact Schedule Alarms",
+                        subtitle = if (exactAlarmGranted) "Allowed" else "Tap to allow exact alarms",
+                        ok = exactAlarmGranted,
+                        onClick = onOpenExactAlarm,
+                    )
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    HealthListItem(
+                        title = "Notifications",
+                        subtitle = if (notifGranted) "Allowed" else "Tap to allow foreground status",
+                        ok = notifGranted,
+                        onClick = onRequestNotif,
+                    )
+                }
+
+                Text(
+                    text = "On Xiaomi / Oppo / Realme / Vivo, also allow Autostart once.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RecorderColors.TextMuted,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsTabContent(
+    startHour: Int,
+    startMinute: Int,
+    endHour: Int,
+    endMinute: Int,
+    rtspUrl: String,
+    username: String,
+    password: String,
+    showPassword: Boolean,
+    segmentMinutesText: String,
+    maxStorageGbText: String,
+    recordAudio: Boolean,
+    offsetLabel: String,
+    recordingsPath: String,
+    onPickStart: () -> Unit,
+    onPickEnd: () -> Unit,
+    onRtspUrlChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onTogglePassword: () -> Unit,
+    onSegmentMinChange: (String) -> Unit,
+    onMaxGbChange: (String) -> Unit,
+    onRecordAudioChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val startLocal = java.time.LocalTime.of(startHour, startMinute)
+    val endLocal = java.time.LocalTime.of(endHour, endMinute)
+    val overnight = ScheduleCalculator.isOvernight(startLocal, endLocal)
+    val durationMin = ScheduleCalculator.windowDurationMinutes(startLocal, endLocal)
+    val hours = durationMin / 60
+    val mins = durationMin % 60
+    val modeLabel = when {
+        startLocal == endLocal -> "24h continuous window"
+        overnight -> "Overnight wrap • ${hours}h ${mins}m per night"
+        else -> "Same-day window • ${hours}h ${mins}m per day"
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Schedule Section
+        SettingsSectionCard(title = "Schedule", iconRes = R.drawable.ic_calendar, trailing = offsetLabel) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TimeSlotButton(
+                    label = "START",
+                    time = formatTime(startHour, startMinute),
+                    onClick = onPickStart,
+                    modifier = Modifier.weight(1f),
+                )
+                TimeSlotButton(
+                    label = "END",
+                    time = formatTime(endHour, endMinute),
+                    onClick = onPickEnd,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = modeLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // Camera Connection Section
+        SettingsSectionCard(title = "Camera Connection", iconRes = R.drawable.ic_settings) {
+            RecorderTextField(
+                value = rtspUrl,
+                onValueChange = onRtspUrlChange,
+                label = "RTSP URL",
+                placeholder = "rtsp://192.168.1.50:554/h264/ch1/main/av_stream",
+                keyboardType = KeyboardType.Uri,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RecorderTextField(
+                    value = username,
+                    onValueChange = onUsernameChange,
+                    label = "Username",
+                    placeholder = "admin",
+                    modifier = Modifier.weight(0.9f),
+                )
+                RecorderTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    label = "Verification Code",
+                    placeholder = "6-letter code",
+                    isPassword = !showPassword,
+                    trailingAction = {
+                        TextButton(onClick = onTogglePassword) {
+                            Text(
+                                text = if (showPassword) "Hide" else "Show",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1.2f),
+                )
+            }
+        }
+
+        // Storage & Recording Section
+        SettingsSectionCard(title = "Storage & Format", iconRes = R.drawable.ic_folder) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RecorderTextField(
+                    value = segmentMinutesText,
+                    onValueChange = onSegmentMinChange,
+                    label = "Clip (min)",
+                    placeholder = "10",
+                    keyboardType = KeyboardType.Number,
+                    modifier = Modifier.weight(1f),
+                )
+                RecorderTextField(
+                    value = maxStorageGbText,
+                    onValueChange = onMaxGbChange,
+                    label = "Max GB (0 = off)",
+                    placeholder = "10",
+                    keyboardType = KeyboardType.Number,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("5" to "5 GB", "10" to "10 GB", "20" to "20 GB", "0" to "Off").forEach { (valText, label) ->
+                    FilterChip(
+                        selected = maxStorageGbText == valText,
+                        onClick = { onMaxGbChange(valText) },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                        shape = MaterialTheme.shapes.small,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = maxStorageGbText == valText,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                        ),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Record Audio (AAC only)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Off recommended for lowest size & stability",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RecorderColors.TextMuted,
+                    )
+                }
+                Switch(
+                    checked = recordAudio,
+                    onCheckedChange = onRecordAudioChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                    ),
+                )
+            }
+        }
+
+        // Architecture / About card
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_info),
+                    contentDescription = null,
+                    tint = RecorderColors.TextMuted,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(16.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "CamRecRust v${BuildConfig.VERSION_NAME} • arm64-v8a",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "Isolated :engine process • Password encrypted with Android Keystore AES-256-GCM.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RecorderColors.TextMuted,
+                    )
+                    if (recordingsPath.isNotBlank()) {
+                        Text(
+                            text = recordingsPath,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RecorderColors.TextMuted,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    iconRes: Int,
+    trailing: String? = null,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                if (trailing != null) {
+                    Text(
+                        text = trailing,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = RecorderColors.TextMuted,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
             content()
         }
     }
 }
 
 @Composable
+private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.small,
+        modifier = modifier,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = RecorderColors.TextMuted,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HealthListItem(
+    title: String,
+    subtitle: String,
+    ok: Boolean,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        headlineContent = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        supportingContent = {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ok) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+            )
+        },
+        leadingContent = {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(if (ok) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary),
+            )
+        },
+        trailingContent = {
+            Icon(
+                painter = painterResource(if (ok) R.drawable.ic_check else R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = if (ok) MaterialTheme.colorScheme.secondary else RecorderColors.TextMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick),
+    )
+}
+
+@Composable
 private fun StateBadge(state: String) {
     val targetColor = when (state) {
-        "RECORDING" -> RecorderColors.Recording
-        "CONNECTING", "BACKOFF_WAIT", "STOPPING" -> RecorderColors.Warning
+        "RECORDING" -> MaterialTheme.colorScheme.secondary
+        "CONNECTING", "BACKOFF_WAIT", "STOPPING" -> MaterialTheme.colorScheme.tertiary
         else -> RecorderColors.TextMuted
     }
     val dotColor by animateColorAsState(targetValue = targetColor, label = "stateDot")
     Surface(
-        color = RecorderColors.Surface,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, RecorderColors.Border),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -784,27 +1330,9 @@ private fun StateBadge(state: String) {
             Text(
                 text = state,
                 style = MaterialTheme.typography.labelMedium,
-                color = RecorderColors.TextPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
-    }
-}
-
-@Composable
-private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = RecorderColors.TextMuted,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium,
-            color = RecorderColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -816,22 +1344,22 @@ private fun TimeSlotButton(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = RecorderColors.SurfaceVariant,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, RecorderColors.Border),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.clickable(onClick = onClick),
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = RecorderColors.TextMuted,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = time,
                 style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Monospace),
-                color = RecorderColors.TextPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -857,62 +1385,20 @@ private fun RecorderTextField(
         visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         trailingIcon = trailingAction,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.small,
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = RecorderColors.Accent,
-            unfocusedBorderColor = RecorderColors.Border,
-            focusedLabelColor = RecorderColors.Accent,
-            unfocusedLabelColor = RecorderColors.TextSecondary,
-            focusedTextColor = RecorderColors.TextPrimary,
-            unfocusedTextColor = RecorderColors.TextPrimary,
-            cursorColor = RecorderColors.Accent,
-            focusedContainerColor = RecorderColors.Background,
-            unfocusedContainerColor = RecorderColors.Background,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedLabelColor = MaterialTheme.colorScheme.primary,
+            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            cursorColor = MaterialTheme.colorScheme.primary,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         ),
         modifier = modifier.fillMaxWidth(),
     )
-}
-
-@Composable
-private fun ReliabilityRow(
-    title: String,
-    subtitle: String,
-    ok: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        color = RecorderColors.SurfaceVariant,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, if (ok) Color(0xFF1E3A2F) else RecorderColors.Border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = RecorderColors.TextPrimary,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (ok) RecorderColors.Recording else RecorderColors.Warning,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(if (ok) RecorderColors.Recording else RecorderColors.Warning),
-            )
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -931,17 +1417,17 @@ private fun TimePickerDialog(
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = RecorderColors.Surface,
-        title = { Text(title, color = RecorderColors.TextPrimary) },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(title) },
         text = { TimePicker(state = state) },
         confirmButton = {
             TextButton(onClick = { onConfirm(state.hour, state.minute) }) {
-                Text("OK", color = RecorderColors.Accent)
+                Text("OK", color = MaterialTheme.colorScheme.primary)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = RecorderColors.TextSecondary)
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
     )

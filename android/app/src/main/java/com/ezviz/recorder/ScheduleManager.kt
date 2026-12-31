@@ -23,7 +23,7 @@ object ScheduleManager {
         cancel(context)
 
         if (!settings.enabled || settings.rtspUrl.isBlank()) {
-            RecorderService.stopService(context)
+            RecorderService.requestStopInEngine(context)
             return
         }
 
@@ -38,7 +38,7 @@ object ScheduleManager {
         if (inside && startImmediatelyIfInside) {
             RecorderService.startService(context)
         } else if (!inside) {
-            RecorderService.stopService(context)
+            RecorderService.requestStopInEngine(context)
         }
 
         val next = ScheduleCalculator.nextTransition(nowMs, settings.startTime, settings.endTime, zone)
@@ -98,14 +98,14 @@ class ScheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val settings = RecorderPrefs.load(context)
         if (!settings.enabled || settings.rtspUrl.isBlank()) {
-            RecorderService.stopService(context)
+            RecorderService.requestStopInEngine(context)
             ScheduleManager.cancel(context)
             return
         }
         val actionName = intent.getStringExtra(ScheduleManager.EXTRA_ACTION_TYPE)
         when (actionName) {
             ScheduleAction.START.name -> RecorderService.startService(context)
-            ScheduleAction.STOP.name -> RecorderService.stopService(context)
+            ScheduleAction.STOP.name -> RecorderService.requestStopInEngine(context)
         }
         // Always schedule the next start/stop transition.
         ScheduleManager.applySchedule(context, startImmediatelyIfInside = false)
