@@ -1,0 +1,29 @@
+[package]
+name = "ezviz-recorder"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal crash-safe RTSP-to-fMP4 recording engine for Android (arm64-v8a)"
+
+[lib]
+name = "ezviz_recorder"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "probe_record"
+path = "src/bin/probe_record.rs"
+
+[dependencies]
+retina = "0.4"
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "time", "sync", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true
