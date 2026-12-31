@@ -3,6 +3,8 @@ package com.ezviz.recorder
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,18 +25,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -89,6 +102,7 @@ private data class RecordingsIndex(
     val totalBytes: Long = 0L,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileManagerScreen(
     recordingsDirPath: String,
@@ -102,12 +116,18 @@ fun FileManagerScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val statusColors = LocalStatusColors.current
 
     var index by remember { mutableStateOf(RecordingsIndex()) }
     var loading by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(FileSortMode.NEWEST) }
+    var detailClip by remember { mutableStateOf<RecordedClip?>(null) }
     var pendingDeleteClip by remember { mutableStateOf<RecordedClip?>(null) }
     var pendingDeleteFolder by remember { mutableStateOf<DateFolderItem?>(null) }
+
+    BackHandler(enabled = selectedDate != null) {
+        onSelectDate(null)
+    }
 
     suspend fun reload() {
         loading = true
@@ -153,7 +173,7 @@ fun FileManagerScreen(
     ) {
         Spacer(modifier = Modifier.height(2.dp))
 
-        // Storage Summary Card (M3 tonal surfaceContainer)
+        // Storage Summary Card (100% MaterialTheme.colorScheme)
         Card(
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -206,7 +226,7 @@ fun FileManagerScreen(
                     val ratio = (index.totalBytes.toFloat() / limitBytes.toFloat()).coerceIn(0f, 1f)
                     val barColor = when {
                         ratio >= 0.9f -> MaterialTheme.colorScheme.error
-                        ratio >= 0.75f -> MaterialTheme.colorScheme.tertiary
+                        ratio >= 0.75f -> statusColors.warning
                         else -> MaterialTheme.colorScheme.primary
                     }
                     Box(
@@ -230,7 +250,7 @@ fun FileManagerScreen(
                 Text(
                     text = recordingsDirPath.ifBlank { "Waiting for :engine…" },
                     style = MaterialTheme.typography.bodySmall,
-                    color = RecorderColors.TextMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -238,87 +258,206 @@ fun FileManagerScreen(
             }
         }
 
-        // Sort FilterChips row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FileSortMode.entries.forEach { mode ->
-                FilterChip(
+        // Signature Material 3 SingleChoiceSegmentedButtonRow for sorting
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            FileSortMode.entries.forEachIndexed { idx, mode ->
+                SegmentedButton(
                     selected = sortMode == mode,
                     onClick = { sortMode = mode },
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = FileSortMode.entries.size),
                     label = {
                         Text(
                             text = mode.label,
                             style = MaterialTheme.typography.labelLarge,
                         )
                     },
-                    shape = MaterialTheme.shapes.small,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = sortMode == mode,
-                        borderColor = MaterialTheme.colorScheme.outlineVariant,
-                        selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                    ),
                 )
             }
         }
 
-        // Folder / Clip list
-        if (currentFolder == null) {
-            if (sortedFolders.isEmpty()) {
-                EmptyFilesCard(
-                    title = if (loading) "Scanning storage…" else "No recordings yet",
-                    subtitle = "Recorded fMP4 clips will appear here grouped by date (YYYY-MM-DD).",
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
-                    items(sortedFolders, key = { it.dateName }) { item ->
-                        DateFolderCard(
-                            item = item,
-                            onOpen = { onSelectDate(item.dateName) },
-                            onDelete = { pendingDeleteFolder = item },
+        // PullToRefreshBox + smooth Crossfade between folder & clip levels
+        PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { scope.launch { reload() } },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            Crossfade(
+                targetState = currentFolder,
+                label = "filesFolderTransition",
+            ) { folder ->
+                if (folder == null) {
+                    if (sortedFolders.isEmpty()) {
+                        EmptyFilesCard(
+                            title = if (loading) "Scanning storage…" else "No recordings yet",
+                            subtitle = "Pull down to refresh. Recorded fMP4 clips are grouped by date (YYYY-MM-DD).",
                         )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                        ) {
+                            items(sortedFolders, key = { it.dateName }) { item ->
+                                DateFolderCard(
+                                    item = item,
+                                    onOpen = { onSelectDate(item.dateName) },
+                                    onDelete = { pendingDeleteFolder = item },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    if (sortedClips.isEmpty()) {
+                        EmptyFilesCard(
+                            title = "Folder is empty",
+                            subtitle = "No .mp4 files left inside ${folder.dateName}.",
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                        ) {
+                            items(sortedClips, key = { it.file.absolutePath }) { clip ->
+                                ClipCard(
+                                    clip = clip,
+                                    onOpenDetails = { detailClip = clip },
+                                    onPlay = {
+                                        val err = openClip(context, clip.file, share = false)
+                                        if (err != null) onFeedback(err, true)
+                                    },
+                                    onShare = {
+                                        val err = openClip(context, clip.file, share = true)
+                                        if (err != null) onFeedback(err, true)
+                                    },
+                                    onDelete = { pendingDeleteClip = clip },
+                                )
+                            }
+                        }
                     }
                 }
             }
-        } else {
-            if (sortedClips.isEmpty()) {
-                EmptyFilesCard(
-                    title = "Folder is empty",
-                    subtitle = "No .mp4 files left inside ${currentFolder.dateName}.",
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
+        }
+    }
+
+    // M3 ModalBottomSheet for clip metadata & actions
+    val activeSheetClip = detailClip
+    if (activeSheetClip != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val fullTimestamp = remember(activeSheetClip.lastModifiedMs) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(activeSheetClip.lastModifiedMs))
+        }
+        ModalBottomSheet(
+            onDismissRequest = { detailClip = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(sortedClips, key = { it.file.absolutePath }) { clip ->
-                        ClipCard(
-                            clip = clip,
-                            onPlay = {
-                                val err = openClip(context, clip.file, share = false)
-                                if (err != null) onFeedback(err, true)
-                            },
-                            onShare = {
-                                val err = openClip(context, clip.file, share = true)
-                                if (err != null) onFeedback(err, true)
-                            },
-                            onDelete = { pendingDeleteClip = clip },
-                        )
+                    Text(
+                        text = activeSheetClip.name,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (activeSheetClip.isActive) {
+                        LiveTag()
                     }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ListItem(
+                    headlineContent = { Text("Size") },
+                    supportingContent = { Text(formatFileBytes(activeSheetClip.sizeBytes)) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+                ListItem(
+                    headlineContent = { Text("Last Updated") },
+                    supportingContent = { Text(fullTimestamp) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+                ListItem(
+                    headlineContent = { Text("Path") },
+                    supportingContent = {
+                        Text(
+                            text = activeSheetClip.file.absolutePath,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            detailClip = null
+                            val err = openClip(context, activeSheetClip.file, share = false)
+                            if (err != null) onFeedback(err, true)
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_play),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Play")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            detailClip = null
+                            val err = openClip(context, activeSheetClip.file, share = true)
+                            if (err != null) onFeedback(err, true)
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_share),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        detailClip = null
+                        pendingDeleteClip = activeSheetClip
+                    },
+                    enabled = !activeSheetClip.isActive,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeSheetClip.isActive) MaterialTheme.colorScheme.outlineVariant
+                        else MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delete),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (activeSheetClip.isActive) "Active Recording (Protected)" else "Delete Clip")
                 }
             }
         }
@@ -406,12 +545,13 @@ private fun DateFolderCard(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val statusColors = LocalStatusColors.current
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         border = BorderStroke(
             1.dp,
-            if (item.hasActiveClip) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+            if (item.hasActiveClip) statusColors.recording.copy(alpha = 0.55f)
             else MaterialTheme.colorScheme.outlineVariant,
         ),
         modifier = Modifier
@@ -424,7 +564,7 @@ private fun DateFolderCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
-                color = if (item.hasActiveClip) MaterialTheme.colorScheme.secondaryContainer
+                color = if (item.hasActiveClip) statusColors.recordingContainer
                 else MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier.size(44.dp),
@@ -433,7 +573,7 @@ private fun DateFolderCard(
                     Icon(
                         painter = painterResource(R.drawable.ic_folder),
                         contentDescription = null,
-                        tint = if (item.hasActiveClip) MaterialTheme.colorScheme.secondary
+                        tint = if (item.hasActiveClip) statusColors.recording
                         else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp),
                     )
@@ -467,7 +607,7 @@ private fun DateFolderCard(
                     painter = painterResource(R.drawable.ic_delete),
                     contentDescription = "Delete folder",
                     tint = if (item.hasActiveClip) {
-                        RecorderColors.TextMuted.copy(alpha = 0.35f)
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                     } else {
                         MaterialTheme.colorScheme.error
                     },
@@ -480,10 +620,12 @@ private fun DateFolderCard(
 @Composable
 private fun ClipCard(
     clip: RecordedClip,
+    onOpenDetails: () -> Unit,
     onPlay: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val statusColors = LocalStatusColors.current
     val timeLabel = remember(clip.lastModifiedMs) {
         SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(clip.lastModifiedMs))
     }
@@ -493,10 +635,12 @@ private fun ClipCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         border = BorderStroke(
             1.dp,
-            if (clip.isActive) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+            if (clip.isActive) statusColors.recording.copy(alpha = 0.55f)
             else MaterialTheme.colorScheme.outlineVariant,
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenDetails),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -504,7 +648,7 @@ private fun ClipCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
-                    color = if (clip.isActive) MaterialTheme.colorScheme.secondaryContainer
+                    color = if (clip.isActive) statusColors.recordingContainer
                     else MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.size(40.dp),
@@ -513,7 +657,7 @@ private fun ClipCard(
                         Icon(
                             painter = painterResource(R.drawable.ic_video_file),
                             contentDescription = null,
-                            tint = if (clip.isActive) MaterialTheme.colorScheme.secondary
+                            tint = if (clip.isActive) statusColors.recording
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
@@ -549,7 +693,7 @@ private fun ClipCard(
                         painter = painterResource(R.drawable.ic_delete),
                         contentDescription = "Delete clip",
                         tint = if (clip.isActive) {
-                            RecorderColors.TextMuted.copy(alpha = 0.35f)
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                         } else {
                             MaterialTheme.colorScheme.error
                         },
@@ -604,8 +748,9 @@ private fun ClipCard(
 
 @Composable
 private fun LiveTag() {
+    val statusColors = LocalStatusColors.current
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        color = statusColors.recordingContainer,
         shape = RoundedCornerShape(999.dp),
     ) {
         Row(
@@ -617,12 +762,12 @@ private fun LiveTag() {
                 modifier = Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondary),
+                    .background(statusColors.recording),
             )
             Text(
                 text = "LIVE",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = statusColors.onRecordingContainer,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -653,7 +798,7 @@ private fun EmptyFilesCard(title: String, subtitle: String) {
                     Icon(
                         painter = painterResource(R.drawable.ic_folder),
                         contentDescription = null,
-                        tint = RecorderColors.TextMuted,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(26.dp),
                     )
                 }

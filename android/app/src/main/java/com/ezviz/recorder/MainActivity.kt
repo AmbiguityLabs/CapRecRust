@@ -16,10 +16,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,8 +46,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +59,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +70,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -84,10 +88,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -107,13 +111,50 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
+        enableEdgeToEdge()
         setContent {
-            RecorderTheme {
-                CamRecRustApp()
+            val context = LocalContext.current
+            var themeMode by remember { mutableStateOf(UiThemePrefs.loadThemeMode(context)) }
+            var dynamicColor by remember { mutableStateOf(UiThemePrefs.loadDynamicColor(context)) }
+
+            val isDark = when (themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+            }
+
+            DisposableEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                )
+                onDispose {}
+            }
+
+            RecorderTheme(
+                themeMode = themeMode,
+                dynamicColor = dynamicColor,
+            ) {
+                CamRecRustApp(
+                    themeMode = themeMode,
+                    dynamicColor = dynamicColor,
+                    onThemeModeChange = { mode ->
+                        themeMode = mode
+                        UiThemePrefs.saveThemeMode(context, mode)
+                    },
+                    onDynamicColorChange = { enabled ->
+                        dynamicColor = enabled
+                        UiThemePrefs.saveDynamicColor(context, enabled)
+                    },
+                )
             }
         }
     }
@@ -127,11 +168,17 @@ private enum class MainTab(val label: String, val iconRes: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CamRecRustApp() {
+private fun CamRecRustApp(
+    themeMode: ThemeMode,
+    dynamicColor: Boolean,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     var selectedTab by remember { mutableStateOf(MainTab.STATUS) }
     var selectedFileDate by remember { mutableStateOf<String?>(null) }
@@ -306,23 +353,26 @@ private fun CamRecRustApp() {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
             .imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
                     snackbarData = data,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                     shape = MaterialTheme.shapes.medium,
                 )
             }
         },
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 navigationIcon = {
                     if (selectedTab == MainTab.FILES && selectedFileDate != null) {
@@ -336,7 +386,7 @@ private fun CamRecRustApp() {
                     } else {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = RecorderColors.Background,
+                            color = Color(0xFF0E1116),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .padding(start = 12.dp)
@@ -358,7 +408,11 @@ private fun CamRecRustApp() {
                     }
                 },
                 title = {
-                    Column(modifier = Modifier.padding(start = if (selectedTab == MainTab.FILES && selectedFileDate != null) 0.dp else 8.dp)) {
+                    Column(
+                        modifier = Modifier.padding(
+                            start = if (selectedTab == MainTab.FILES && selectedFileDate != null) 0.dp else 8.dp,
+                        ),
+                    ) {
                         Text(
                             text = when {
                                 selectedTab == MainTab.FILES && selectedFileDate != null -> selectedFileDate ?: "Files"
@@ -461,10 +515,6 @@ private fun CamRecRustApp() {
                                 onClick = { validateAndSave(enabled) },
                                 enabled = settingsHydrated && ipcConnected,
                                 shape = MaterialTheme.shapes.small,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_check),
@@ -503,10 +553,10 @@ private fun CamRecRustApp() {
                             },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
                                 indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                unselectedIconColor = RecorderColors.TextMuted,
-                                unselectedTextColor = RecorderColors.TextMuted,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),
                         )
                     }
@@ -514,95 +564,102 @@ private fun CamRecRustApp() {
             }
         },
     ) { innerPadding ->
-        when (selectedTab) {
-            MainTab.STATUS -> {
-                StatusTabContent(
-                    enabled = enabled,
-                    startHour = startHour,
-                    startMinute = startMinute,
-                    endHour = endHour,
-                    endMinute = endMinute,
-                    status = status,
-                    ipcConnected = ipcConnected,
-                    settingsHydrated = settingsHydrated,
-                    batteryUnrestricted = batteryUnrestricted,
-                    exactAlarmGranted = exactAlarmGranted,
-                    notifGranted = notifGranted,
-                    onToggleSchedule = { checked ->
-                        if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
-                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                        validateAndSave(checked)
-                    },
-                    onManualToggle = {
-                        if (status.isActive) {
-                            ipcClient.stopNow()
-                            showMessage("Stopping :engine…")
-                        } else {
-                            val trimmed = rtspUrl.trim()
-                            if (trimmed.isEmpty() || !trimmed.startsWith("rtsp://", ignoreCase = true)) {
-                                showMessage("Configure a valid rtsp:// URL in Settings first.")
-                                selectedTab = MainTab.SETTINGS
-                            } else {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
-                                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                                RecorderService.startService(context, buildSettings(enabled).toJson())
-                                showMessage("Manual recording started in :engine")
+        Crossfade(
+            targetState = selectedTab,
+            label = "mainTabCrossfade",
+            modifier = Modifier.padding(innerPadding),
+        ) { tab ->
+            when (tab) {
+                MainTab.STATUS -> {
+                    StatusTabContent(
+                        enabled = enabled,
+                        startHour = startHour,
+                        startMinute = startMinute,
+                        endHour = endHour,
+                        endMinute = endMinute,
+                        status = status,
+                        ipcConnected = ipcConnected,
+                        settingsHydrated = settingsHydrated,
+                        batteryUnrestricted = batteryUnrestricted,
+                        exactAlarmGranted = exactAlarmGranted,
+                        notifGranted = notifGranted,
+                        onToggleSchedule = { checked ->
+                            if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
-                        }
-                    },
-                    onEditSchedule = { selectedTab = MainTab.SETTINGS },
-                    onOpenBattery = { openBatterySettings(context) },
-                    onOpenExactAlarm = { openExactAlarmSettings(context) },
-                    onRequestNotif = {
-                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    },
-                    modifier = Modifier.padding(innerPadding),
-                )
-            }
+                            validateAndSave(checked)
+                        },
+                        onManualToggle = {
+                            if (status.isActive) {
+                                ipcClient.stopNow()
+                                showMessage("Stopping :engine…")
+                            } else {
+                                val trimmed = rtspUrl.trim()
+                                if (trimmed.isEmpty() || !trimmed.startsWith("rtsp://", ignoreCase = true)) {
+                                    showMessage("Configure a valid rtsp:// URL in Settings first.")
+                                    selectedTab = MainTab.SETTINGS
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    RecorderService.startService(context, buildSettings(enabled).toJson())
+                                    showMessage("Manual recording started in :engine")
+                                }
+                            }
+                        },
+                        onEditSchedule = { selectedTab = MainTab.SETTINGS },
+                        onOpenBattery = { openBatterySettings(context) },
+                        onOpenExactAlarm = { openExactAlarmSettings(context) },
+                        onRequestNotif = {
+                            if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        },
+                    )
+                }
 
-            MainTab.FILES -> {
-                FileManagerScreen(
-                    recordingsDirPath = recordingsPath,
-                    maxStorageGb = maxStorageGbText.toIntOrNull()?.coerceAtLeast(0) ?: 10,
-                    activeFilePath = status.activeFile,
-                    refreshSignal = filesRefreshSignal,
-                    selectedDate = selectedFileDate,
-                    onSelectDate = { selectedFileDate = it },
-                    onFeedback = { message, _ -> showMessage(message) },
-                    modifier = Modifier.padding(innerPadding),
-                )
-            }
+                MainTab.FILES -> {
+                    FileManagerScreen(
+                        recordingsDirPath = recordingsPath,
+                        maxStorageGb = maxStorageGbText.toIntOrNull()?.coerceAtLeast(0) ?: 10,
+                        activeFilePath = status.activeFile,
+                        refreshSignal = filesRefreshSignal,
+                        selectedDate = selectedFileDate,
+                        onSelectDate = { selectedFileDate = it },
+                        onFeedback = { message, _ -> showMessage(message) },
+                    )
+                }
 
-            MainTab.SETTINGS -> {
-                SettingsTabContent(
-                    startHour = startHour,
-                    startMinute = startMinute,
-                    endHour = endHour,
-                    endMinute = endMinute,
-                    rtspUrl = rtspUrl,
-                    username = username,
-                    password = password,
-                    showPassword = showPassword,
-                    segmentMinutesText = segmentMinutesText,
-                    maxStorageGbText = maxStorageGbText,
-                    recordAudio = recordAudio,
-                    offsetLabel = offsetLabel,
-                    recordingsPath = recordingsPath,
-                    onPickStart = { showStartPicker = true },
-                    onPickEnd = { showEndPicker = true },
-                    onRtspUrlChange = { rtspUrl = it },
-                    onUsernameChange = { username = it },
-                    onPasswordChange = { password = it },
-                    onTogglePassword = { showPassword = !showPassword },
-                    onSegmentMinChange = { v -> segmentMinutesText = v.filter { it.isDigit() } },
-                    onMaxGbChange = { v -> maxStorageGbText = v.filter { it.isDigit() } },
-                    onRecordAudioChange = { recordAudio = it },
-                    modifier = Modifier.padding(innerPadding),
-                )
+                MainTab.SETTINGS -> {
+                    SettingsTabContent(
+                        startHour = startHour,
+                        startMinute = startMinute,
+                        endHour = endHour,
+                        endMinute = endMinute,
+                        rtspUrl = rtspUrl,
+                        username = username,
+                        password = password,
+                        showPassword = showPassword,
+                        segmentMinutesText = segmentMinutesText,
+                        maxStorageGbText = maxStorageGbText,
+                        recordAudio = recordAudio,
+                        themeMode = themeMode,
+                        dynamicColor = dynamicColor,
+                        offsetLabel = offsetLabel,
+                        recordingsPath = recordingsPath,
+                        onPickStart = { showStartPicker = true },
+                        onPickEnd = { showEndPicker = true },
+                        onRtspUrlChange = { rtspUrl = it },
+                        onUsernameChange = { username = it },
+                        onPasswordChange = { password = it },
+                        onTogglePassword = { showPassword = !showPassword },
+                        onSegmentMinChange = { v -> segmentMinutesText = v.filter { it.isDigit() } },
+                        onMaxGbChange = { v -> maxStorageGbText = v.filter { it.isDigit() } },
+                        onRecordAudioChange = { recordAudio = it },
+                        onThemeModeChange = onThemeModeChange,
+                        onDynamicColorChange = onDynamicColorChange,
+                    )
+                }
             }
         }
     }
@@ -655,8 +712,8 @@ private fun StatusTabContent(
     onOpenBattery: () -> Unit,
     onOpenExactAlarm: () -> Unit,
     onRequestNotif: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
+    val statusColors = LocalStatusColors.current
     val startLocal = java.time.LocalTime.of(startHour, startMinute)
     val endLocal = java.time.LocalTime.of(endHour, endMinute)
     val overnight = ScheduleCalculator.isOvernight(startLocal, endLocal)
@@ -670,19 +727,18 @@ private fun StatusTabContent(
     }
 
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Hero Engine Status Card
         Card(
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             border = BorderStroke(
                 1.dp,
-                if (status.state == "RECORDING") MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                if (status.state == "RECORDING") statusColors.recording.copy(alpha = 0.5f)
                 else MaterialTheme.colorScheme.outlineVariant,
             ),
             modifier = Modifier.fillMaxWidth(),
@@ -713,13 +769,6 @@ private fun StatusTabContent(
                         checked = enabled,
                         enabled = settingsHydrated && ipcConnected,
                         onCheckedChange = onToggleSchedule,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-                        ),
                     )
                 }
 
@@ -747,14 +796,14 @@ private fun StatusTabContent(
                 if (status.activeFile.isNotBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = statusColors.recordingContainer,
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             text = "Writing: ${File(status.activeFile).name}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = statusColors.onRecordingContainer,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -818,10 +867,6 @@ private fun StatusTabContent(
                         enabled = settingsHydrated && ipcConnected,
                         onClick = onManualToggle,
                         shape = MaterialTheme.shapes.small,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
@@ -838,7 +883,6 @@ private fun StatusTabContent(
             }
         }
 
-        // Quick Schedule Summary Card
         Card(
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -883,13 +927,12 @@ private fun StatusTabContent(
                 Icon(
                     painter = painterResource(R.drawable.ic_chevron_right),
                     contentDescription = null,
-                    tint = RecorderColors.TextMuted,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
             }
         }
 
-        // Background Health Checklist (M3 ListItem)
         Card(
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -940,7 +983,7 @@ private fun StatusTabContent(
                 Text(
                     text = "On Xiaomi / Oppo / Realme / Vivo, also allow Autostart once.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = RecorderColors.TextMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
@@ -948,6 +991,7 @@ private fun StatusTabContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsTabContent(
     startHour: Int,
@@ -961,6 +1005,8 @@ private fun SettingsTabContent(
     segmentMinutesText: String,
     maxStorageGbText: String,
     recordAudio: Boolean,
+    themeMode: ThemeMode,
+    dynamicColor: Boolean,
     offsetLabel: String,
     recordingsPath: String,
     onPickStart: () -> Unit,
@@ -972,7 +1018,8 @@ private fun SettingsTabContent(
     onSegmentMinChange: (String) -> Unit,
     onMaxGbChange: (String) -> Unit,
     onRecordAudioChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
 ) {
     val startLocal = java.time.LocalTime.of(startHour, startMinute)
     val endLocal = java.time.LocalTime.of(endHour, endMinute)
@@ -987,13 +1034,13 @@ private fun SettingsTabContent(
     }
 
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Schedule Section
+        // Schedule
         SettingsSectionCard(title = "Schedule", iconRes = R.drawable.ic_calendar, trailing = offsetLabel) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1020,7 +1067,7 @@ private fun SettingsTabContent(
             )
         }
 
-        // Camera Connection Section
+        // Camera Connection
         SettingsSectionCard(title = "Camera Connection", iconRes = R.drawable.ic_settings) {
             RecorderTextField(
                 value = rtspUrl,
@@ -1061,7 +1108,7 @@ private fun SettingsTabContent(
             }
         }
 
-        // Storage & Recording Section
+        // Storage & Recording
         SettingsSectionCard(title = "Storage & Format", iconRes = R.drawable.ic_folder) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1084,32 +1131,43 @@ private fun SettingsTabContent(
                     modifier = Modifier.weight(1f),
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf("5" to "5 GB", "10" to "10 GB", "20" to "20 GB", "0" to "Off").forEach { (valText, label) ->
-                    FilterChip(
-                        selected = maxStorageGbText == valText,
-                        onClick = { onMaxGbChange(valText) },
-                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                        shape = MaterialTheme.shapes.small,
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = maxStorageGbText == valText,
-                            borderColor = MaterialTheme.colorScheme.outlineVariant,
-                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                        ),
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Clip duration preset",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            val segPresets = listOf("5" to "5m", "10" to "10m", "15" to "15m", "30" to "30m")
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                segPresets.forEachIndexed { idx, (valText, label) ->
+                    SegmentedButton(
+                        selected = segmentMinutesText == valText,
+                        onClick = { onSegmentMinChange(valText) },
+                        shape = SegmentedButtonDefaults.itemShape(idx, segPresets.size),
+                        label = { Text(label, style = MaterialTheme.typography.labelLarge) },
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Max storage preset",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            val gbPresets = listOf("5" to "5 GB", "10" to "10 GB", "20" to "20 GB", "0" to "Off")
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                gbPresets.forEachIndexed { idx, (valText, label) ->
+                    SegmentedButton(
+                        selected = maxStorageGbText == valText,
+                        onClick = { onMaxGbChange(valText) },
+                        shape = SegmentedButtonDefaults.itemShape(idx, gbPresets.size),
+                        label = { Text(label, style = MaterialTheme.typography.labelLarge) },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1124,20 +1182,52 @@ private fun SettingsTabContent(
                     Text(
                         text = "Off recommended for lowest size & stability",
                         style = MaterialTheme.typography.bodySmall,
-                        color = RecorderColors.TextMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(
                     checked = recordAudio,
                     onCheckedChange = onRecordAudioChange,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-                    ),
                 )
+            }
+        }
+
+        // Material 3 Appearance (System / Dark / Light + Dynamic Color)
+        SettingsSectionCard(title = "Appearance", iconRes = R.drawable.ic_status) {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                ThemeMode.entries.forEachIndexed { idx, mode ->
+                    SegmentedButton(
+                        selected = themeMode == mode,
+                        onClick = { onThemeModeChange(mode) },
+                        shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size),
+                        label = { Text(mode.label, style = MaterialTheme.typography.labelLarge) },
+                    )
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Dynamic Color (Material You)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Use Android wallpaper colors instead of Rust Orange",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = dynamicColor,
+                        onCheckedChange = onDynamicColorChange,
+                    )
+                }
             }
         }
 
@@ -1156,7 +1246,7 @@ private fun SettingsTabContent(
                 Icon(
                     painter = painterResource(R.drawable.ic_info),
                     contentDescription = null,
-                    tint = RecorderColors.TextMuted,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .size(16.dp),
@@ -1170,13 +1260,13 @@ private fun SettingsTabContent(
                     Text(
                         text = "Isolated :engine process • Password encrypted with Android Keystore AES-256-GCM.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = RecorderColors.TextMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (recordingsPath.isNotBlank()) {
                         Text(
                             text = recordingsPath,
                             style = MaterialTheme.typography.bodySmall,
-                            color = RecorderColors.TextMuted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
@@ -1225,7 +1315,7 @@ private fun SettingsSectionCard(
                     Text(
                         text = trailing,
                         style = MaterialTheme.typography.labelMedium,
-                        color = RecorderColors.TextMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -1246,7 +1336,7 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = RecorderColors.TextMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -1267,6 +1357,8 @@ private fun HealthListItem(
     ok: Boolean,
     onClick: () -> Unit,
 ) {
+    val statusColors = LocalStatusColors.current
+    val accent = if (ok) statusColors.recording else statusColors.warning
     ListItem(
         headlineContent = {
             Text(
@@ -1279,7 +1371,7 @@ private fun HealthListItem(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (ok) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                color = accent,
             )
         },
         leadingContent = {
@@ -1287,14 +1379,14 @@ private fun HealthListItem(
                 modifier = Modifier
                     .size(10.dp)
                     .clip(CircleShape)
-                    .background(if (ok) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary),
+                    .background(accent),
             )
         },
         trailingContent = {
             Icon(
                 painter = painterResource(if (ok) R.drawable.ic_check else R.drawable.ic_chevron_right),
                 contentDescription = null,
-                tint = if (ok) MaterialTheme.colorScheme.secondary else RecorderColors.TextMuted,
+                tint = if (ok) statusColors.recording else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
         },
@@ -1305,10 +1397,11 @@ private fun HealthListItem(
 
 @Composable
 private fun StateBadge(state: String) {
+    val statusColors = LocalStatusColors.current
     val targetColor = when (state) {
-        "RECORDING" -> MaterialTheme.colorScheme.secondary
-        "CONNECTING", "BACKOFF_WAIT", "STOPPING" -> MaterialTheme.colorScheme.tertiary
-        else -> RecorderColors.TextMuted
+        "RECORDING" -> statusColors.recording
+        "CONNECTING", "BACKOFF_WAIT", "STOPPING" -> statusColors.warning
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val dotColor by animateColorAsState(targetValue = targetColor, label = "stateDot")
     Surface(
@@ -1353,7 +1446,7 @@ private fun TimeSlotButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = RecorderColors.TextMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -1380,7 +1473,7 @@ private fun RecorderTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        placeholder = { Text(placeholder, color = RecorderColors.TextMuted) },
+        placeholder = { Text(placeholder) },
         singleLine = true,
         visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
@@ -1389,11 +1482,6 @@ private fun RecorderTextField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
             unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
-            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-            cursorColor = MaterialTheme.colorScheme.primary,
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         ),
@@ -1415,11 +1503,36 @@ private fun TimePickerDialog(
         initialMinute = initialMinute,
         is24Hour = true,
     )
+    var keyboardMode by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text(title) },
-        text = { TimePicker(state = state) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = { keyboardMode = !keyboardMode }) {
+                    Icon(
+                        painter = painterResource(
+                            if (keyboardMode) R.drawable.ic_clock else R.drawable.ic_keyboard,
+                        ),
+                        contentDescription = if (keyboardMode) "Switch to clock dial" else "Switch to keyboard input",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        },
+        text = {
+            if (keyboardMode) {
+                TimeInput(state = state)
+            } else {
+                TimePicker(state = state)
+            }
+        },
         confirmButton = {
             TextButton(onClick = { onConfirm(state.hour, state.minute) }) {
                 Text("OK", color = MaterialTheme.colorScheme.primary)
