@@ -303,7 +303,11 @@ impl SharedStatus {
 
     pub fn snapshot(&self) -> StatusSnapshot {
         let s = self.lock();
-        let uptime_secs = s.started_at.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        let uptime_secs = if s.state == EngineState::Idle {
+            0
+        } else {
+            s.started_at.map(|t| t.elapsed().as_secs()).unwrap_or(0)
+        };
         StatusSnapshot {
             state: s.state,
             codec: s.codec.clone(),

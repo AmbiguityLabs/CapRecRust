@@ -470,12 +470,14 @@ async fn run_single_session<S: Sink>(
         .iter()
         .position(|s| {
             s.direction() == StreamDirection::Receiving
-                && s.media() == "video"
-                && matches!(s.encoding_name(), "h264" | "h265")
+                && s.media().eq_ignore_ascii_case("video")
+                && (s.encoding_name().eq_ignore_ascii_case("h264")
+                    || s.encoding_name().eq_ignore_ascii_case("h265"))
         })
         .ok_or_else(|| "no supported receiving H.264/H.265 video stream found in SDP".to_string())?;
 
     let video_encoding = described.streams()[video_idx].encoding_name().to_string();
+    let mut active_codec_label = video_encoding.clone();
     let video_clock_rate = described.streams()[video_idx].clock_rate_hz();
     let video_nominal_fps = described.streams()[video_idx].framerate();
     status.set_codec(&video_encoding);
@@ -486,8 +488,8 @@ async fn run_single_session<S: Sink>(
     if config.record_audio {
         if let Some(idx) = described.streams().iter().position(|s| {
             s.direction() == StreamDirection::Receiving
-                && s.media() == "audio"
-                && s.encoding_name() == "mpeg4-generic"
+                && s.media().eq_ignore_ascii_case("audio")
+                && s.encoding_name().eq_ignore_ascii_case("mpeg4-generic")
         }) {
             audio_idx = Some(idx);
             audio_clock_rate = Some(described.streams()[idx].clock_rate_hz());
@@ -592,7 +594,7 @@ async fn run_single_session<S: Sink>(
 
     let mut muxer: Option<Fmp4Muxer> = None;
     let mut active_has_audio = false;
-    let healthy_since = Instant::now();
+    let mut healthy_since: Option<Instant> = None;
     status.record_event(format!("PLAY accepted for {video_encoding}; waiting for first keyframe"));
 
     let session_outcome: Result<(), String> = loop {
@@ -613,9 +615,11 @@ async fn run_single_session<S: Sink>(
             }
         };
 
-        // Reset exponential backoff once recording stays healthy for 60s.
-        if backoff.maybe_reset_after(healthy_since.elapsed()) {
-            status.record_event("backoff reset after sustained healthy recording");
+        // Reset exponential backoff only after sustained healthy recording (post-first-IDR).
+        if let Some(since) = healthy_since {
+            if backoff.maybe_reset_after(since.elapsed()) {
+                status.record_event("backoff reset after sustained healthy recording");
+            }
         }
 
         match item {
@@ -624,24 +628,28 @@ async fn run_single_session<S: Sink>(
                 let params_changed = vf.has_new_parameters();
                 let ts_val = vf.timestamp().timestamp();
 
+                if muxer.is_none() && !is_key {
+                    continue;
+                }
+
                 let Some(ParametersRef::Video(vp)) = demuxed.streams()[video_idx].parameters() else {
                     continue;
                 };
 
                 let (w, h) = vp.pixel_dimensions();
-                let codec_label = vp.rfc6381_codec().to_string();
-                status.set_codec(&codec_label);
-                update_probe(probe, |p| {
-                    p.codec = codec_label.clone();
-                    p.width = w;
-                    p.height = h;
-                });
+                if muxer.is_none() || params_changed {
+                    let codec_label = vp.rfc6381_codec().to_string();
+                    status.set_codec(&codec_label);
+                    update_probe(probe, |p| {
+                        p.codec = codec_label.clone();
+                        p.width = w;
+                        p.height = h;
+                    });
+                    active_codec_label = codec_label;
+                }
 
                 // Open the very first segment strictly on an IDR/keyframe.
                 if muxer.is_none() {
-                    if !is_key {
-                        continue;
-                    }
                     // If audio was requested but SDP didn't carry config yet, check once more here.
                     if audio_track_cfg.is_none() {
                         if let (Some(a_idx), Some(a_rate)) = (audio_idx, audio_clock_rate) {
@@ -685,7 +693,11 @@ async fn run_single_session<S: Sink>(
                     }
                     status.set_active_file(seg_id);
                     status.add_bytes(init.len() as u64);
-                    status.transition(EngineState::Recording, format!("recording {codec_label} stream"));
+                    healthy_since = Some(Instant::now());
+                    status.transition(
+                        EngineState::Recording,
+                        format!("recording {active_codec_label} stream"),
+                    );
                     active_has_audio = audio_track_cfg.is_some();
 
                     muxer = Some(

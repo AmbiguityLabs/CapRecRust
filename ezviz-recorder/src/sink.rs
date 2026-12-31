@@ -78,6 +78,7 @@ pub struct LocalFileSink {
     active_path: Option<PathBuf>,
     active_path_str: Option<String>,
     writer: Option<BufWriter<File>>,
+    segment_bytes_written: u64,
     bytes_since_prune: u64,
     pruned_on_close: bool,
 }
@@ -91,6 +92,7 @@ impl LocalFileSink {
             active_path: None,
             active_path_str: None,
             writer: None,
+            segment_bytes_written: 0,
             bytes_since_prune: 0,
             pruned_on_close: false,
         }
@@ -143,6 +145,7 @@ impl Sink for LocalFileSink {
         self.writer = Some(BufWriter::with_capacity(64 * 1024, file));
         self.active_path = Some(target);
         self.active_path_str = Some(display.clone());
+        self.segment_bytes_written = 0;
         Ok(display)
     }
 
@@ -154,7 +157,9 @@ impl Sink for LocalFileSink {
         writer
             .write_all(data)
             .map_err(|e| SinkError::io("write segment bytes", e))?;
-        self.bytes_since_prune = self.bytes_since_prune.saturating_add(data.len() as u64);
+        let len = data.len() as u64;
+        self.segment_bytes_written = self.segment_bytes_written.saturating_add(len);
+        self.bytes_since_prune = self.bytes_since_prune.saturating_add(len);
         self.pruned_on_close = false;
         Ok(())
     }
@@ -186,8 +191,27 @@ impl Sink for LocalFileSink {
         let Some(mut writer) = self.writer.take() else {
             self.active_path = None;
             self.active_path_str = None;
+            self.segment_bytes_written = 0;
             return Ok(());
         };
+        let wrote_any = self.segment_bytes_written > 0;
+        self.segment_bytes_written = 0;
+        let active_path = self.active_path.take();
+        self.active_path_str = None;
+
+        if !wrote_any {
+            drop(writer);
+            if let Some(path) = active_path {
+                let _ = fs::remove_file(&path);
+                if let Some(parent) = path.parent() {
+                    if parent != self.output_dir {
+                        let _ = fs::remove_dir(parent);
+                    }
+                }
+            }
+            return Ok(());
+        }
+
         let flush_res = writer
             .flush()
             .map_err(|e| SinkError::io("flush on segment close", e));
@@ -196,9 +220,6 @@ impl Sink for LocalFileSink {
             .sync_all()
             .map_err(|e| SinkError::io("sync_all on segment close", e));
         drop(writer);
-
-        self.active_path = None;
-        self.active_path_str = None;
 
         flush_res?;
         sync_res?;
@@ -263,9 +284,11 @@ fn collect_mp4_files(root: &Path, dir: &Path, out: &mut Vec<StoredSegment>) -> R
     for entry in entries {
         let entry = entry.map_err(|e| SinkError::io(format!("read_dir entry {}", dir.display()), e))?;
         let path = entry.path();
-        let meta = entry
-            .metadata()
-            .map_err(|e| SinkError::io(format!("metadata {}", path.display()), e))?;
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(SinkError::io(format!("metadata {}", path.display()), e)),
+        };
         if meta.is_dir() {
             collect_mp4_files(root, &path, out)?;
         } else if meta.is_file()
@@ -330,11 +353,15 @@ pub fn enforce_fifo_limit(
             continue;
         }
 
-        fs::remove_file(&seg.path)
-            .map_err(|e| SinkError::io(format!("remove_file {}", seg.path.display()), e))?;
+        match fs::remove_file(&seg.path) {
+            Ok(()) => {
+                reclaimed_bytes = reclaimed_bytes.saturating_add(seg.size);
+                deleted_count += 1;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(SinkError::io(format!("remove_file {}", seg.path.display()), e)),
+        }
         total_bytes = total_bytes.saturating_sub(seg.size);
-        reclaimed_bytes = reclaimed_bytes.saturating_add(seg.size);
-        deleted_count += 1;
 
         // Clean up date subdirectory if it became empty (never remove output_dir itself).
         if let Some(parent) = seg.path.parent() {

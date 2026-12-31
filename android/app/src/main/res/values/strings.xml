@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">CamRecRust</string>
+    <string name="notif_channel_name">CamRecRust Recording</string>
+    <string name="notif_channel_desc">Shows status while scheduled RTSP recording is active.</string>
+</resources>

@@ -119,6 +119,13 @@ pub fn parse_utc_offset_minutes(s: &str) -> Result<i32, String> {
     let (h_str, m_str) = rest
         .split_once(':')
         .ok_or_else(|| format!("invalid UTC offset '{trimmed}': missing ':'"))?;
+    if h_str.is_empty()
+        || m_str.is_empty()
+        || !h_str.bytes().all(|b| b.is_ascii_digit())
+        || !m_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(format!("invalid UTC offset '{trimmed}': expected +HH:MM, -HH:MM, or Z"));
+    }
     let hours: i32 = h_str
         .parse()
         .map_err(|_| format!("invalid UTC offset hours in '{trimmed}'"))?;
