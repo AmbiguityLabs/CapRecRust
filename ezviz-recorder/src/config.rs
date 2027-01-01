@@ -223,10 +223,22 @@ impl RecorderConfig {
             let _ = parsed.set_password(None);
         }
 
-        let creds = if !self.username.is_empty() || !self.password.is_empty() {
-            Some((self.username.clone(), self.password.clone()))
-        } else if !url_user.is_empty() {
-            Some((url_user, url_pass.unwrap_or_default()))
+        let creds = if !self.password.is_empty() {
+            let user = if !self.username.is_empty() {
+                self.username.clone()
+            } else {
+                url_user
+            };
+            Some((user, self.password.clone()))
+        } else if url_pass.is_some() || !url_user.is_empty() {
+            let user = if !url_user.is_empty() {
+                url_user
+            } else {
+                self.username.clone()
+            };
+            Some((user, url_pass.unwrap_or_default()))
+        } else if !self.username.is_empty() {
+            Some((self.username.clone(), String::new()))
         } else {
             None
         };
@@ -270,5 +282,20 @@ mod tests {
             "output_dir": "/tmp/out"
         }"#;
         assert!(RecorderConfig::from_json(raw).is_err());
+    }
+
+    #[test]
+    fn uses_url_password_when_explicit_password_is_empty() {
+        let raw = r#"{
+            "rtsp_url": "rtsp://admin:MYCODE@192.0.2.10:554/h264/ch1/main/av_stream",
+            "username": "admin",
+            "password": "",
+            "output_dir": "/tmp/out"
+        }"#;
+        let cfg = RecorderConfig::from_json(raw).expect("valid config");
+        let (url, creds) = cfg.parsed_url_and_credentials().expect("parsed");
+        assert_eq!(url.username(), "");
+        assert!(url.password().is_none());
+        assert_eq!(creds, Some(("admin".to_string(), "MYCODE".to_string())));
     }
 }
